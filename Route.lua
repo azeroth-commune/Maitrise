@@ -3,15 +3,10 @@
 -- point ; un composant coûte son prix marginal (palier de l'HV atteint par les achats déjà prévus, ou le marchand) ou sa
 -- fabrication si elle est moins chère ; un produit vaut son coût de remplacement s'il resert dans la tranche, sinon sa
 -- revente au marchand (jamais l'HV). Itérations jusqu'à stabilité avec deux départs, chaque plan chiffré exactement, le
--- moins cher gardé. Toutes les données passent par le socle (Azeroth Commune).
+-- moins cher gardé. Toutes les données passent par les questions du socle (Azeroth Commune, ADR 0005 de l'atelier) : les
+-- poser y souscrit.
 local _, ns = ...
 local lib = AzerothCommune
--- Ce que Maîtrise lit : le socle ne relève que les types auxquels un add-on a souscrit.
--- « maîtres de métier » : la compétence demandée et le prix de chaque recette chez un maître (relevé direct, AzerothCommune#68).
--- « recettes connues » : une recette à condition (spécialisation, réputation) n'est prise que si le personnage la connaît.
--- « inventaires » : les sacs et l'équipement du personnage, pour dire s'il a l'outil d'une étape (AzerothCommune#71).
-for _, t in ipairs({ "base des recettes", "métiers et compétences", "cours de l'HV", "marchands", "objets", "maîtres de métier",
-  "recettes connues", "inventaires" }) do lib:Souscrire(t) end
 
 local ITERATIONS, DEPART2, PROFONDEUR = 40, 21, 3
 -- Le temps compte aussi : un point à moins de 20 % de chance n'est pas compté pour une recette, sauf si aucune autre ne
@@ -359,16 +354,13 @@ end
 
 -- Les outils de la route (AzerothCommune#71) : chaque étape porte les siens { { nom, objets, a } }, et res.outils les liste
 -- une fois, au niveau de leur première étape { { niveau, nom, objets, a } } ; a = le personnage en a un dans ses sacs ou son
--- équipement (relevés par le socle : inventaires), nil quand ses sacs ne sont pas relevés (on ne devine rien).
-function ns.outils(res, fiche)
+-- équipement, d'après son inventaire (inv : réponse d'AzerothCommune.Inventaire), nil sans inventaire (un autre personnage
+-- jamais relevé : on ne devine rien).
+function ns.outils(res, inv)
   local possede
-  if fiche and fiche.bags then
+  if inv then
     possede = {}
-    for _, sac in pairs(fiche.bags) do for _, it in ipairs(sac.items or {}) do if it.id then possede[it.id] = true end end end
-    for _, l in pairs(fiche.equipped or {}) do
-      local id = tonumber(tostring(l):match("item:(%d+)"))
-      if id then possede[id] = true end
-    end
+    for id, o in pairs(inv) do if o.sacs > 0 or o.equipe > 0 then possede[id] = true end end
   end
   res.outils = {}
   local vus = {}
@@ -391,12 +383,12 @@ function ns.outils(res, fiche)
   return res
 end
 
--- La compétence du personnage (GUID, nil = le connecté) dans ce métier, d'après le relevé du socle ; et ses métiers.
+-- Les métiers du personnage (GUID, nil = le connecté), sa compétence et le plafond relevé de chacun, d'après le socle
+-- (Metiers), par nom : { { nom, rang, max } }.
 function ns.metiers(guid)
-  local d = lib:Lire("métiers et compétences", guid)
-  local _, fiche = next(d and d.persos or {})
   local out = {}
-  for _, p in ipairs(fiche and fiche.professions or {}) do out[#out + 1] = { nom = p.name, rang = p.rank, max = p.max } end
+  for nom, m in pairs(lib.Metiers(guid) or {}) do out[#out + 1] = { nom = nom, rang = m.rang, max = m.max } end
+  table.sort(out, function(a, b) return a.nom < b.nom end)
   return out
 end
 
@@ -407,12 +399,11 @@ local RANGS = { { nom = "Compagnon", max = 150, niveau = 10, req = 50, mot = "co
   { nom = "Expert", max = 225, niveau = 20, req = 125, mot = "expert" },
   { nom = "Artisan", max = 300, niveau = 35, req = 200, mot = "artisan" } }
 
--- Le plafond que le personnage (GUID, nil = le connecté) peut débloquer à son niveau (relevé par le socle : inventaires),
--- et la raison quand il est sous 300 (« 225 max : Artisan au niveau 35 ») ; niveau pas relevé : 300, on ne devine rien.
+-- Le plafond que le personnage (GUID, nil = le connecté) peut débloquer à son niveau (d'après le socle : Personnage), et la
+-- raison quand il est sous 300 (« 225 max : Artisan au niveau 35 ») ; niveau pas relevé : 300, on ne devine rien.
 function ns.plafondDe(guid)
-  local inv = lib:Lire("inventaires", guid)
-  local _, f = next(inv and inv.persos or {})
-  local niv = f and f.character and f.character.level
+  local p = lib.Personnage(guid)
+  local niv = p and p.niveau
   if not niv then return 300 end
   local max = 75
   for _, r in ipairs(RANGS) do
@@ -422,50 +413,43 @@ function ns.plafondDe(guid)
   return 300
 end
 
--- Le prix d'un rang chez les maîtres relevés (le moins cher) : le service du métier, sans objet, à la compétence du rang,
--- dont le nom porte le mot du rang ; nil : aucun maître relevé ne l'enseigne (prix inconnu).
-local function prixRang(metier, r)
+-- Le prix d'un rang chez les maîtres du métier (maitres : réponse d'AzerothCommune.MaitresDuMetier), le moins cher : un
+-- service relevé, sans objet, à la compétence du rang, dont le nom porte le mot du rang ; nil : aucun ne l'enseigne (prix
+-- inconnu).
+-- ponytail: le socle ne rend que les maîtres de sa réserve (Fabrikao) ; un maître relevé hors de la réserve n'est pas vu.
+local function prixRang(maitres, r)
   local best
-  for _, m in pairs(lib:Lire("maîtres de métier") or {}) do
+  for _, m in ipairs(maitres or {}) do
     for _, s in ipairs(m.services or {}) do
-      if s.skill == metier and not s.item and s.skill_rank == r.req and s.cost and tostring(s.name):lower():find(r.mot, 1, true)
-        and (not best or s.cost < best) then best = s.cost end
+      if not s.objet and s.competence == r.req and s.prix and tostring(s.nom):lower():find(r.mot, 1, true)
+        and (not best or s.prix < best) then best = s.prix end
     end
   end
   return best
 end
 
--- Un apprentissage (rang ou recette) est-il fait, d'après le socle seul : un rang, quand le plafond relevé du métier
--- (« métiers et compétences ») l'atteint ; une recette, quand le socle la voit connue (« recettes connues »).
+-- Un apprentissage (rang ou recette) est-il fait, d'après le socle seul (Metiers) : un rang, quand le plafond relevé du
+-- métier l'atteint ; une recette, quand le socle la voit connue.
 function ns.appris(e, metier, guid)
-  if e.rang then
-    for _, m in ipairs(ns.metiers(guid)) do if m.nom == metier then return (m.max or 0) >= e.rang end end
-    return false
-  end
-  local rc = lib:Lire("recettes connues", guid)
-  local _, mp = next(rc and rc.persos or {})
-  local k = mp and mp[metier] and mp[metier].known
-  return k ~= nil and k[e.cle] ~= nil
+  local m = (lib.Metiers(guid) or {})[metier]
+  if e.rang then return (m and m.max or 0) >= e.rang end
+  return (m and m.connues and m.connues[e.cle]) == true
 end
 
 -- Où apprendre : les PNJ de la faction du joueur (ou des deux), { { pnj, nom, carte, x, y, faction } } d'après le socle :
 -- les maîtres du métier pour un rang ou une recette de maître, les marchands du patron pour un patron vendu (AzerothCommune#80) ;
 -- vide pour un patron à l'HV (il s'achète à l'hôtel des ventes) ou sans PNJ connu. guid : le personnage (nil = le connecté),
--- dont la faction est relevée par le socle ; pas relevée : tous les PNJ (on ne devine pas).
+-- dont la faction vient du socle (Personnage) ; pas relevée : tous les PNJ (on ne devine pas).
 function ns.endroits(e, metier, guid)
   if e.patronHV then return {} end
   local liste
   if e.rang or e.source == "Maître" then liste = lib.MaitresDuMetier(metier)
   else
-    local r = (lib:Lire("base des recettes") or {})[e.cle]
+    local r = (lib.BaseDesRecettes() or {})[e.cle]
     liste = r and r.marchands
   end
-  local f = lib.Faction()
-  if guid and guid ~= UnitGUID("player") then
-    local inv = lib:Lire("inventaires", guid)
-    local _, fi = next(inv and inv.persos or {})
-    f = fi and fi.character and fi.character.faction
-  end
+  local p = lib.Personnage(guid)
+  local f = p and p.faction
   local out = {}
   for _, m in ipairs(liste or {}) do if not m.faction or not f or m.faction == f then out[#out + 1] = m end end
   return out
@@ -477,7 +461,7 @@ end
 -- (le 10e et le 90e centile des fabrications : { bas =, haut = }, nil pour une étape orange), incertaine (plus de la moitié
 -- des points en vert) } }, achats = { { id, qty, cout } }, totalAchats, patrons,
 -- total, revente, trous = { { de, a } }, sansPrix = { id… }, incomplet, scan (date lisible du dernier scan de l'HV, nil
--- sans), sansHV (aucun cours de l'HV : marchands seuls), net (total − revente), netUneSurDix (le net au 90e centile,
+-- sans), fournisseur (celui qui répond sans scan du socle), sansHV (aucun cours de l'HV : marchands seuls), net (total − revente), netUneSurDix (le net au 90e centile,
 -- estimation prudente : voir ns.route), apprentissages = { { niveau, cle, nom, source (« Maître », « Patron », « Patron à l'HV »), prix
 -- (nil : inconnu), objetPatron, rang (le plafond qu'ouvre un rang : Compagnon, Expert, Artisan ; nil pour une recette) } }
 -- (les recettes et les rangs à apprendre, à leur niveau ; sans les connus), plafond, raisonPlafond (le curseur est ramené au
@@ -499,34 +483,45 @@ function ns.tranche(guid, metier, curseur)
   if not curseur or curseur <= rang then
     return nil, curseur == plafond and raison or ("le curseur doit dépasser la compétence actuelle (%d)"):format(rang)
   end
-  local base = lib:Lire("base des recettes")
+  local base = lib.BaseDesRecettes() -- lecture seule
   if not base then return nil, "base des recettes pas encore relevée" end
-  local hv, lotHV = lib:Lire("cours de l'HV")
-  local marchands = lib:PrixMarchands()
-  local lignes = setmetatable({}, { __index = function(t, id)
-    local l = hv and hv.objet(id) or false
-    rawset(t, id, l)
-    return l
-  end })
-  local objets = lib:Lire("objets") or {}
+  -- Les prix d'achat : la question du socle (les lignes de l'HV et les marchands gardés par lui le temps d'une image, celle
+  -- du calcul).
   local function achat(id, qty)
     if qty <= 0 then return 0 end
-    return (lib:PrixAchat(id, qty, lignes, marchands))
+    return (lib.PrixAchat(id, qty))
   end
-  local function revente(id) local o = objets[id]; return o and o.price or 0 end
-  -- Les recettes que ce personnage connaît déjà dans ce métier (relevé du socle) : une recette à condition y est permise.
-  local rc = lib:Lire("recettes connues", guid)
-  local _, metiersPerso = next(rc and rc.persos or {})
-  local connues = metiersPerso and metiersPerso[metier] and metiersPerso[metier].known
-  -- Le prix d'un patron à l'HV : celui d'UN patron au dernier scan, l'HV seule (un patron de butin n'a pas de marchand).
-  local function prixPatron(id) return (lib:PrixAchat(id, 1, lignes, {})) end
+  -- La revente au marchand : celle de l'objet (Objet), lue une fois par objet pour ce calcul (la route la demande à chaque point).
+  local reventes = {}
+  local function revente(id)
+    local v = reventes[id]
+    if v == nil then
+      local o = lib.Objet(id)
+      v = o and o.prixRevente or 0
+      reventes[id] = v
+    end
+    return v
+  end
+  -- Les recettes que ce personnage connaît déjà dans ce métier (Metiers ; nil : pas relevées) : une recette à condition y
+  -- est permise.
+  local connues = ((lib.Metiers(guid) or {})[metier] or {}).connues
+  -- Le prix d'un patron à l'HV : celui d'UN patron au dernier scan, l'HV seule (un patron de butin n'a pas de marchand) :
+  -- son premier palier, sinon le prix le plus bas de sa ligne ; nil s'il n'est pas en vente.
+  local function prixPatron(id)
+    local c = lib.Cours(id)
+    return c and (c.tiers and c.tiers[1] and c.tiers[1].price or c.min) or nil
+  end
   local res = ns.route(ns.recettesDuMetier(base, metier, connues, prixPatron), achat, revente, rang, curseur)
   res.connuesLues = connues ~= nil -- sans relevé, toute recette de la route est listée à apprendre
   -- Les rangs à apprendre (Maitrise#4) : chacun dont la tranche dépasse le plafond d'avant et que le métier n'a pas encore
   -- (max relevé), au niveau où le maître l'enseigne (pas avant la compétence actuelle) ; son prix compte avec les patrons.
+  -- ponytail: les maîtres sont demandés à chaque tranche, même sans rang à apprendre : poser MaitresDuMetier souscrit aux
+  -- maîtres relevés, dont viennent aussi les prix des recettes de maître (prix_maitre de la base des recettes), que
+  -- BaseDesRecettes ne souscrit pas.
+  local maitres = lib.MaitresDuMetier(metier)
   for _, r in ipairs(RANGS) do
     if max and r.max > max and r.max - 75 < curseur then
-      local prix = prixRang(metier, r)
+      local prix = prixRang(maitres, r)
       res.apprentissages[#res.apprentissages + 1] = { niveau = math.max(rang, r.req), rang = r.max,
         nom = ("%s (%d)"):format(r.nom, r.max), source = "Maître", prix = prix }
       if prix then
@@ -535,13 +530,11 @@ function ns.tranche(guid, metier, curseur)
     end
   end
   res.plafond, res.raisonPlafond = plafond, raison
-  local inv = lib:Lire("inventaires", guid)
-  local _, fiche = next(inv and inv.persos or {})
-  ns.outils(res, fiche)
+  ns.outils(res, lib.Inventaire(guid))
   res.metier, res.guid = metier, guid or UnitGUID("player")
-  res.scan = hv and lotHV and lotHV.scan and lotHV.scan.scanned
-  res.fournisseur = hv and lotHV and lotHV.fournisseur
-  res.sansHV = not hv
+  local etat = lib.EtatHV()
+  res.scan, res.fournisseur = etat.scan, etat.fournisseur
+  res.sansHV = not (etat.scan or etat.fournisseur)
   return res
 end
 
