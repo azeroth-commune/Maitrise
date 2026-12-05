@@ -11,12 +11,6 @@ local NIVEAU -- le niveau du personnage connecté, lu dans le jeu par la questio
 UnitLevel = function() return NIVEAU end
 local AC = dofile("AzerothCommune/tests/adaptateur/socle.lua")
 local MOI = AC.moi()
--- Les rappels « Metiers » que Maîtrise demande au socle (QuandChange), pour les appeler comme le fait son relevé.
-local rappelsMetiers, quandChange = {}, AzerothCommune.QuandChange
-AzerothCommune.QuandChange = function(q, fn)
-  if q == "Metiers" then rappelsMetiers[#rappelsMetiers + 1] = fn end
-  return quandChange(q, fn)
-end
 -- Composants (dépôt voisin, chargé avant Maîtrise comme dans le jeu) : la tranche y tient un projet.
 local cns = {}
 for f in io.open("Composants/Composants.toc"):read("*a"):gmatch("([%w_]+)%.lua") do assert(loadfile("Composants/" .. f .. ".lua"))("Composants", cns) end
@@ -24,8 +18,6 @@ assert(Composants and Composants.Tenir, "le global Composants posé")
 local ns = {}
 for f in io.open("Maitrise/Maitrise.toc"):read("*a"):gmatch("([%w_]+)%.lua") do assert(loadfile("Maitrise/" .. f .. ".lua"))("Maitrise", ns) end
 assert(Maitrise and Maitrise.Tranche, "le global Maitrise posé")
-AzerothCommune.QuandChange = quandChange
-assert(#rappelsMetiers > 0, "Maîtrise suit les métiers (QuandChange)")
 
 local M, B, TIGE = 2770, 2840, 2841 -- minerai, barre, tige
 -- Un scénario : recettes { clé = { objet, nom, { composant, qté, … }, apprendre, jaune, gris, source, patron, recharge,
@@ -455,7 +447,7 @@ rang(5)
 assert(ns.trancheCreer("Forge", scenario({ rang = 5, curseur = 10, marchands = { [M] = 10 }, recettes = { [1] = { 5001, "Lame", { M, 2 }, 1, 10, 20 } } })))
 local _, p4 = ns.trancheDe("Forge")
 rang(10)
-for _, fn in ipairs(rappelsMetiers) do fn("Metiers") end -- le socle a relu les métiers et le signale
+AC.signaler("Metiers") -- le socle a relu les métiers et le signale (les rappels de QuandChange)
 assert(MaitriseDB.tranches[UnitGUID("player")].Forge == nil and p4.tenu == nil, "tranche terminée au signal, sans rien lire d'autre")
 -- Le plafond atteint sous le curseur (75 sans Compagnon) : l'état le dit, un avertissement au chat, une seule fois.
 assert(ns.trancheCreer("Forge", scenario({ rang = 70, max = 75, curseur = 80, marchands = { [M] = 10 }, recettes = { [1] = { 5001, "Lame", { M, 2 }, 1, 10, 100 } } })))

@@ -515,12 +515,11 @@ function ns.tranche(guid, metier, curseur)
   res.connuesLues = connues ~= nil -- sans relevé, toute recette de la route est listée à apprendre
   -- Les rangs à apprendre (Maitrise#4) : chacun dont la tranche dépasse le plafond d'avant et que le métier n'a pas encore
   -- (max relevé), au niveau où le maître l'enseigne (pas avant la compétence actuelle) ; son prix compte avec les patrons.
-  -- ponytail: les maîtres sont demandés à chaque tranche, même sans rang à apprendre : poser MaitresDuMetier souscrit aux
-  -- maîtres relevés, dont viennent aussi les prix des recettes de maître (prix_maitre de la base des recettes), que
-  -- BaseDesRecettes ne souscrit pas.
-  local maitres = lib.MaitresDuMetier(metier)
+  -- Les maîtres, seulement pour un rang à chiffrer (BaseDesRecettes souscrit déjà aux maîtres relevés, d'où vient prix_maitre).
+  local maitres
   for _, r in ipairs(RANGS) do
     if max and r.max > max and r.max - 75 < curseur then
+      maitres = maitres or lib.MaitresDuMetier(metier)
       local prix = prixRang(maitres, r)
       res.apprentissages[#res.apprentissages + 1] = { niveau = math.max(rang, r.req), rang = r.max,
         nom = ("%s (%d)"):format(r.nom, r.max), source = "Maître", prix = prix }
