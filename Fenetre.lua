@@ -6,7 +6,6 @@ local lib = AzerothCommune
 
 -- La montée des métiers de récolte et de la Pêche ne s'achète pas (hors du PRD).
 local RECOLTE = { ["Minage"] = true, ["Herboristerie"] = true, ["Dépeçage"] = true, ["Pêche"] = true }
-local nomsDeSession = {}
 local frame, metierB, curseurE, plafondT, calculB, etatB, resume, tabAchats, vues, frise
 local HAUT = 204 -- sous l'en-tête (réglages, résumé de la tranche) : le haut de la frise et du tableau des achats
 local choix -- le métier choisi
@@ -21,18 +20,16 @@ end
 local function rangDe(nom, guid)
   for _, m in ipairs(metiers(guid)) do if m.nom == nom then return m.rang end end
 end
--- Mes autres personnages que le socle connaît (« métiers et compétences »), qui ont un métier à monter, par prénom.
+-- Mes autres personnages que le socle connaît (Personnages : par nom), qui ont un métier à monter.
 local function autres()
-  local d = lib:Lire("métiers et compétences", "tous")
   local out, moi = {}, UnitGUID("player")
-  for g in pairs(d and d.persos or {}) do
-    if g ~= moi and #metiers(g) > 0 then out[#out + 1] = { guid = g, prenom = ns.prenomAutre(g) } end
+  for _, p in ipairs(lib.Personnages()) do
+    if p.guid ~= moi and #metiers(p.guid) > 0 then out[#out + 1] = { guid = p.guid, prenom = ns.prenomAutre(p.guid) } end
   end
-  table.sort(out, function(a, b) return a.prenom < b.prenom end)
   return out
 end
 
-local function nomObjet(id) return lib.NomObjet(id, lib:Lire("objets") or {}, nomsDeSession) end
+local function nomObjet(id) return lib.NomObjet(id) end
 local COL_ACHATS = {
   { key = "nom", title = "Objet", w = 240, get = function(a) return nomObjet(a.id) end, asc = true, extensible = true },
   { key = "qty", title = "Quantité", w = 70, align = "RIGHT", get = function(a) return a.qty end },
@@ -124,12 +121,11 @@ function ns.surCarte(e, metier, guid)
     print("|cffffd100Maîtrise :|r " .. ns.lieu(m))
   end
 end
--- Le lien d'un objet : celui du jeu (chargé par la bulle au survol), sinon un lien fait à la main, que Composants lit
--- aussi bien (il ne regarde que « item:<id> »).
+-- Le lien d'un objet (Objet du socle : relevé, sinon le jeu, chargé par la bulle au survol), sinon un lien fait à la main,
+-- que Composants lit aussi bien (il ne regarde que « item:<id> »).
 local function lienObjet(id)
-  local o = (lib:Lire("objets") or {})[id]
-  return (o and o.link) or select(2, C_Item.GetItemInfo(id))
-    or ("|cffffffff|Hitem:%d::::::::::::::::|h[%s]|h|r"):format(id, nomObjet(id))
+  local o = lib.Objet(id)
+  return (o and o.lien) or ("|cffffffff|Hitem:%d::::::::::::::::|h[%s]|h|r"):format(id, o and o.nom or ("objet " .. id))
 end
 local function lienSort(id) return (C_Spell and C_Spell.GetSpellLink and C_Spell.GetSpellLink(id)) or (GetSpellLink and GetSpellLink(id)) end
 local function iconeSort(id) return (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or (GetSpellTexture and GetSpellTexture(id)) end
@@ -512,7 +508,7 @@ local function construire()
     etatB:SetScript("OnLeave", function() GameTooltip:Hide() end)
   end
   C_Timer.NewTicker(5, majBouton)
-  lib:QuandReleve("métiers et compétences", majBouton)
+  lib.QuandChange("Metiers", majBouton)
   resume = {}
   local function texte(nom, x, y, droite)
     local t = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")

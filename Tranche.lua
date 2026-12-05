@@ -166,4 +166,4 @@ end
 function ns.tranchesSuivre()
   for metier in pairs(db().tranches[UnitGUID("player")] or {}) do avertirPlafond(metier, ns.trancheEtat(metier)) end
 end
-AzerothCommune:QuandReleve("métiers et compétences", function() ns.tranchesSuivre() end)
+AzerothCommune.QuandChange("Metiers", function() ns.tranchesSuivre() end)

@@ -1,6 +1,17 @@
 -- Tests d'intégration dans wow-ui-sim (tools/sim.sh test Maitrise) : Maîtrise chargé avec le socle et Composants dans
--- l'interface Forever simulée. La réserve des recettes du socle (RecettesReserve.lua, générée) donne les recettes ; le
--- métier du personnage est posé dans la base du socle.
+-- l'interface Forever simulée. La réserve des recettes du socle (RecettesReserve.lua, générée) donne les recettes ; les
+-- métiers, les cours, les sacs et les maîtres d'un test sont donnés au socle par son adapter (AzerothCommuneTest.remplir, en
+-- forme des réponses de ses questions) ; chaque test repart du socle d'origine.
+local AC = AzerothCommuneTest
+-- Les cours de l'HV d'un test, { [id] = { prix, quantité } }, en forme des réponses de Cours (un seul palier).
+local function cours(t)
+    local out = {}
+    for id, l in pairs(t) do out[id] = { min = l[1], qty = l[2], tiers = { { price = l[1], qty = l[2] } } } end
+    return out
+end
+local BARRE_PIERRE = { [2840] = { 40, 200 }, [2835] = { 10, 200 } } -- barre de cuivre, pierre brute (aucun marchand)
+local BARRE_PIERRE_2000 = { [2840] = { 40, 2000 }, [2835] = { 10, 2000 } }
+local FORGE_75_110 = { [2840] = { 40, 2000 }, [2835] = { 10, 2000 }, [2836] = { 20, 2000 }, [2841] = { 80, 2000 } }
 
 local function enfants(f, ok, out)
     out = out or {}
@@ -25,13 +36,8 @@ test("Maîtrise se charge : /maitrise, regroupé avec Azeroth Commune, l'API de 
 end)
 
 test("Maîtrise : la route d'une tranche de Forge, 1 → 40, dans la fenêtre", function()
-    local guid = UnitGUID("player")
-    AzerothCommuneDB.chars = AzerothCommuneDB.chars or {}
-    AzerothCommuneDB.chars[guid] = AzerothCommuneDB.chars[guid] or {}
-    AzerothCommuneDB.chars[guid].professions = { { name = "Forge", rank = 1, max = 75 }, { name = "Minage", rank = 30, max = 75 } }
-    -- Un scan de l'HV : barre de cuivre, pierre brute (aucun marchand ne les vend).
-    AzerothCommuneMarket[AzerothCommune.MaisonHV()] = { scanned = "22/11 21:00", time = time(), items = {
-        [2840] = { tiers = { { price = 40, qty = 200 } } }, [2835] = { tiers = { { price = 10, qty = 200 } } } } }
+    AC.remplir({ metiers = { [AC.moi()] = { Forge = { rang = 1, max = 75 }, Minage = { rang = 30, max = 75 } } },
+        cours = cours(BARRE_PIERRE), scan = "22/11 21:00" })
     SlashCmdList.MAITRISE("")
     assertTrue(MaitriseFrame:IsShown())
     local calc = assert(bouton("Calculer"), "bouton Calculer")
@@ -69,8 +75,7 @@ end)
 
 -- Le menu des métiers affiche le métier choisi, pas toujours le premier.
 test("Maîtrise : le menu des métiers affiche le métier choisi", function()
-    local guid = UnitGUID("player")
-    AzerothCommuneDB.chars[guid].professions = { { name = "Forge", rank = 1, max = 75 }, { name = "Couture", rank = 20, max = 75 } }
+    AC.remplir({ metiers = { [AC.moi()] = { Forge = { rang = 1, max = 75 }, Couture = { rang = 20, max = 75 } } } })
     SlashCmdList.MAITRISE("")
     local dd = enfants(MaitriseFrame, function(c) return c.GenerateMenu and c.GetMenuDescription end)[1]
     local function texte() return dd.Text and dd.Text:GetText() or dd:GetText() end
@@ -91,10 +96,10 @@ end)
 -- gardant les choix, finir au curseur.
 test("Maîtrise : la tranche devient un projet tenu, se met à jour et se termine", function()
     local guid = UnitGUID("player")
-    local function rang(r) AzerothCommuneDB.chars[guid].professions = { { name = "Forge", rank = r, max = 75 } } end
+    local function rang(r)
+        AC.remplir({ metiers = { [guid] = { Forge = { rang = r, max = 75 } } }, cours = cours(BARRE_PIERRE), scan = "22/11 21:00" })
+    end
     rang(1)
-    AzerothCommuneMarket[AzerothCommune.MaisonHV()] = { scanned = "22/11 21:00", time = time(), items = {
-        [2840] = { tiers = { { price = 40, qty = 200 } } }, [2835] = { tiers = { { price = 10, qty = 200 } } } } }
     MaitriseDB = nil
     SlashCmdList.MAITRISE("")
     local dd = enfants(MaitriseFrame, function(c) return c.GenerateMenu and c.GetMenuDescription end)[1]
@@ -164,10 +169,7 @@ end)
 -- La frise colorée et ses fourchettes (Maitrise#11) : un trait par plage de couleur, la fourchette écrite pour une étape
 -- jaune ou verte, « incertaine » pour une étape surtout verte.
 test("Maîtrise : la frise colore l'axe et écrit les fourchettes", function()
-    local guid = UnitGUID("player")
-    AzerothCommuneDB.chars[guid].professions = { { name = "Forge", rank = 1, max = 300 } }
-    AzerothCommuneMarket[AzerothCommune.MaisonHV()] = { scanned = "22/11 21:00", time = time(), items = {
-        [2840] = { tiers = { { price = 40, qty = 2000 } } }, [2835] = { tiers = { { price = 10, qty = 2000 } } } } }
+    AC.remplir({ metiers = { [AC.moi()] = { Forge = { rang = 1, max = 300 } } }, cours = cours(BARRE_PIERRE_2000), scan = "22/11 21:00" })
     MaitriseDB = nil
     SlashCmdList.MAITRISE("")
     local dd = enfants(MaitriseFrame, function(c) return c.GenerateMenu and c.GetMenuDescription end)[1]
@@ -198,15 +200,13 @@ test("Maîtrise : la frise colore l'axe et écrit les fourchettes", function()
 end)
 
 test("Maîtrise : un patron à l'HV est dit « patron à l'HV » dans la frise", function()
-    local guid = UnitGUID("player")
-    AzerothCommuneDB.chars[guid].professions = { { name = "Forge", rank = 229, max = 300 } }
     -- Les Eperons en mithril (sort 9964, 230 → 250) : patron de butin (7989), à l'HV pour 1 pc, composants à l'HV.
-    local base = AzerothCommune:Lire("base des recettes")
+    local base = AzerothCommune.BaseDesRecettes()
     assertEquals(7989, base[9964].patron)
     assertEquals("inconnue", base[9964].source)
-    local items = { [7989] = { tiers = { { price = 1, qty = 1 } } } }
-    for _, rq in ipairs(base[9964].reagents) do items[rq.id] = { tiers = { { price = 10, qty = 2000 } } } end
-    AzerothCommuneMarket[AzerothCommune.MaisonHV()] = { scanned = "22/11 21:00", time = time(), items = items }
+    local items = { [7989] = { 1, 1 } }
+    for _, rq in ipairs(base[9964].reagents) do items[rq.id] = { 10, 2000 } end
+    AC.remplir({ metiers = { [AC.moi()] = { Forge = { rang = 229, max = 300 } } }, cours = cours(items), scan = "22/11 21:00" })
     MaitriseDB = nil
     SlashCmdList.MAITRISE("")
     local dd = enfants(MaitriseFrame, function(c) return c.GenerateMenu and c.GetMenuDescription end)[1]
@@ -233,10 +233,7 @@ end)
 
 -- Le résumé et le net par objet (Maitrise#12), les apprentissages à leur place (Maitrise#13) : tranche de Forge 1 → 40.
 test("Maîtrise : le résumé a ses postes, l'étape son net, l'apprentissage sa ligne", function()
-    local guid = UnitGUID("player")
-    AzerothCommuneDB.chars[guid].professions = { { name = "Forge", rank = 1, max = 300 } }
-    AzerothCommuneMarket[AzerothCommune.MaisonHV()] = { scanned = "22/11 21:00", time = time(), items = {
-        [2840] = { tiers = { { price = 40, qty = 2000 } } }, [2835] = { tiers = { { price = 10, qty = 2000 } } } } }
+    AC.remplir({ metiers = { [AC.moi()] = { Forge = { rang = 1, max = 300 } } }, cours = cours(BARRE_PIERRE_2000), scan = "22/11 21:00" })
     MaitriseDB = nil
     SlashCmdList.MAITRISE("")
     local dd = enfants(MaitriseFrame, function(c) return c.GenerateMenu and c.GetMenuDescription end)[1]
@@ -279,15 +276,10 @@ end)
 -- Temps de fabrication (AzerothCommune#70) et outils (AzerothCommune#71), sur la réserve du socle : une tranche de Forge
 -- (75 → 110) demande le marteau de forgeron ; sans lui dans les sacs, une ligne « Outil » ; avec, l'étape dit « tu l'as ».
 test("Maîtrise : le temps de chaque étape et le total ; l'outil à avoir, ou « tu l'as »", function()
-    local guid = UnitGUID("player")
-    local fiche = AzerothCommuneDB.chars[guid]
-    fiche.professions = { { name = "Forge", rank = 75, max = 300 } }
-    AzerothCommuneMarket[AzerothCommune.MaisonHV()] = { scanned = "22/11 21:00", time = time(), items = {
-        [2840] = { tiers = { { price = 40, qty = 2000 } } }, [2835] = { tiers = { { price = 10, qty = 2000 } } },
-        [2836] = { tiers = { { price = 20, qty = 2000 } } }, [2841] = { tiers = { { price = 80, qty = 2000 } } } } }
-    local sacs = fiche.bags
-    local function calculer(bags)
-        fiche.bags = bags
+    local moi = AC.moi()
+    local function calculer(sacs) -- sacs : l'inventaire du connecté, { [id] = { sacs = n } } (les sacs du jeu)
+        AC.remplir({ metiers = { [moi] = { Forge = { rang = 75, max = 300 } } }, inventaires = { [moi] = sacs },
+            cours = cours(FORGE_75_110), scan = "22/11 21:00" })
         MaitriseDB = nil
         MaitriseFrame:Hide()
         SlashCmdList.MAITRISE("")
@@ -301,7 +293,7 @@ test("Maîtrise : le temps de chaque étape et le total ; l'outil à avoir, ou �
         return assert(Maitrise.Tranche(nil, "Forge", 110))
     end
     local ok, err = pcall(function()
-        local res = calculer({ Backpack = { size = 16, items = {} } })
+        local res = calculer({})
         assertTrue(res.temps > 0, "un temps de fabrication")
         local texte = {}
         for _, rg in ipairs({ MaitriseFrame:GetRegions() }) do
@@ -322,14 +314,13 @@ test("Maîtrise : le temps de chaque étape et le total ; l'outil à avoir, ou �
         assertTrue(ligne.nom:GetText():find("Outil : Marteau de forgeron", 1, true) ~= nil, ligne.nom:GetText())
         assertTrue(detail.detail:GetText():find("Marteau de forgeron : à avoir", 1, true) ~= nil, detail.detail:GetText())
         -- Le marteau dans les sacs : plus de ligne « Outil », l'étape dit « tu l'as ».
-        res = calculer({ Backpack = { size = 16, items = { { id = 5956, count = 1 } } } })
+        res = calculer({ [5956] = { sacs = 1 } })
         for _, r in ipairs(etapes()) do
             assertTrue(not (r.etape.outil and r.etape.nom == "Marteau de forgeron"), "plus de ligne Outil pour le marteau")
             if r.etape.fois and r.etape.outils then detail = r end
         end
         assertTrue(detail.detail:GetText():find("Marteau de forgeron : tu l'as", 1, true) ~= nil, detail.detail:GetText())
     end)
-    fiche.bags = sacs
     MaitriseFrame:Hide()
     if not ok then error(err, 0) end
 end)
@@ -337,18 +328,26 @@ end)
 -- À apprendre (Maitrise#4) : les rangs et les recettes à apprendre avec leur prix et où, comptés dans le total ; cochés tout
 -- seuls quand le socle les voit appris ; le curseur plafonné au niveau du personnage, la raison écrite sous lui.
 test("Maîtrise : rangs à apprendre, cochés par le socle, curseur plafonné par le niveau", function()
-    local guid = UnitGUID("player")
-    local fiche = AzerothCommuneDB.chars[guid]
-    local garde = { character = fiche.character, recipes = fiche.recipes, trainers = AzerothCommuneDB.trainers }
-    local waypoint, peut = C_Map.SetUserWaypoint, C_Map.CanSetUserWaypointOnMap
+    local moi = AC.moi()
+    local waypoint, peut, niveau = C_Map.SetUserWaypoint, C_Map.CanSetUserWaypointOnMap, UnitLevel
+    local gp, gpi = GetProfessions, GetProfessionInfo
     local ok, err = pcall(function()
-        fiche.professions = { { name = "Forge", rank = 60, max = 75 } }
-        fiche.character = { level = 25 }
-        fiche.recipes = { Forge = { rank = 60, max = 75, known = {} } }
-        AzerothCommuneDB.trainers = { [9999] = { services = { { name = "Forge de compagnon", skill = "Forge", skill_rank = 50, cost = 450 } } } }
-        AzerothCommuneMarket[AzerothCommune.MaisonHV()] = { scanned = "22/11 21:00", time = time(), items = {
-            [2840] = { tiers = { { price = 40, qty = 2000 } } }, [2835] = { tiers = { { price = 10, qty = 2000 } } },
-            [2836] = { tiers = { { price = 20, qty = 2000 } } }, [2841] = { tiers = { { price = 80, qty = 2000 } } } } }
+        UnitLevel = function(u) if u == "player" then return 25 end return niveau(u) end -- le niveau du connecté, lu dans le jeu
+        -- Les maîtres de la Forge de la réserve ; l'un d'eux, de ma faction, relevé : il enseigne Compagnon pour 4 pa 50.
+        local f, releve, maitres = AzerothCommune.Faction(), false, {}
+        for i, m in ipairs(AzerothCommune.MaitresDuMetier("Forge") or {}) do
+            local c = {}
+            for k, v in pairs(m) do c[k] = v end
+            c.services = nil
+            if not releve and (not m.faction or m.faction == f) then
+                c.services, releve = { { nom = "Forge de compagnon", competence = 50, prix = 450 } }, true
+            end
+            maitres[i] = c
+        end
+        assertTrue(releve, "un maître de la Forge de ma faction dans la réserve")
+        local donnees = { metiers = { [moi] = { Forge = { rang = 60, max = 75, connues = {} } } }, maitres = { Forge = maitres },
+            cours = cours(FORGE_75_110), scan = "22/11 21:00" }
+        AC.remplir(donnees)
         MaitriseDB = nil
         if MaitriseFrame then MaitriseFrame:Hide() end
         SlashCmdList.MAITRISE("")
@@ -391,20 +390,23 @@ test("Maîtrise : rangs à apprendre, cochés par le socle, curseur plafonné pa
         C_Map.SetUserWaypoint = function(p) vers = p end
         compagnon.icone:GetScript("OnClick")(compagnon.icone, "LeftButton")
         assertNotNil(vers, "un point sur la carte")
-        -- Coché tout seul : le socle relève le rang appris (plafond à 150) et une recette apprise ; la fenêtre les coche.
+        -- Coché tout seul : le socle relève le rang appris (plafond à 150) et une recette apprise, puis le signale (un gain de
+        -- compétence, SKILL_LINES_CHANGED, AzerothCommune#69) ; la fenêtre les coche.
         local recette
         for _, r in ipairs(etapes()) do if r.etape.apprendre and r.etape.cle then recette = r end end
         assertNotNil(recette, "une recette à apprendre sur 60 → 225")
-        fiche.professions[1].max = 150
-        fiche.recipes.Forge.known[recette.etape.cle] = true
-        AzerothCommune:Signaler("métiers et compétences")
+        donnees.metiers[moi].Forge = { rang = 60, max = 150, connues = { [recette.etape.cle] = true } }
+        AC.remplir(donnees)
+        GetProfessions = function() return 1 end
+        GetProfessionInfo = function() return "Forge", "icône", 60, 150 end
+        FireEvent("SKILL_LINES_CHANGED")
         assertTrue(compagnon.coche:IsShown(), "Compagnon coché")
         assertTrue(compagnon.nom:GetText():find("Appris : Compagnon (150)", 1, true) ~= nil, compagnon.nom:GetText())
         assertTrue(not expert.coche:IsShown(), "Expert pas encore")
         assertTrue(recette.coche:IsShown(), "la recette vue connue : cochée")
     end)
-    fiche.character, fiche.recipes, AzerothCommuneDB.trainers = garde.character, garde.recipes, garde.trainers
-    C_Map.SetUserWaypoint, C_Map.CanSetUserWaypointOnMap = waypoint, peut
+    C_Map.SetUserWaypoint, C_Map.CanSetUserWaypointOnMap, UnitLevel = waypoint, peut, niveau
+    GetProfessions, GetProfessionInfo = gp, gpi
     if MaitriseFrame then MaitriseFrame:Hide() end
     if not ok then error(err, 0) end
 end)
@@ -412,17 +414,12 @@ end)
 -- Un autre de mes personnages (Maitrise#5) : deux personnages dans les données du socle ; le connecté est choisi par défaut,
 -- l'autre se choisit dans le même menu, sa tranche part de sa compétence relevée et son curseur est plafonné par son niveau.
 test("Maîtrise : préparer la montée d'un autre de mes personnages", function()
-    local guid, AUTRE = UnitGUID("player"), "Player-6942-0000ABCD"
-    local fiche = AzerothCommuneDB.chars[guid]
-    local garde = fiche.character
+    local guid, AUTRE = UnitGUID("player"), "Player-" .. AzerothCommune.Royaume() .. "-0000ABCD"
     local ok, err = pcall(function()
-        fiche.professions = { { name = "Forge", rank = 1, max = 300 } }
-        fiche.character = { level = 60 }
-        AzerothCommuneDB.chars[AUTRE] = { nom = "Riwanon Kerys", professions = { { name = "Forge", rank = 49, max = 75 },
-            { name = "Dépeçage", rank = 100, max = 150 } }, character = { level = 19, faction = AzerothCommune.Faction() } }
-        AzerothCommuneMarket[AzerothCommune.MaisonHV()] = { scanned = "22/11 21:00", time = time(), items = {
-            [2840] = { tiers = { { price = 40, qty = 2000 } } }, [2835] = { tiers = { { price = 10, qty = 2000 } } },
-            [2836] = { tiers = { { price = 20, qty = 2000 } } }, [2841] = { tiers = { { price = 80, qty = 2000 } } } } }
+        AC.remplir({ personnages = { [AUTRE] = { nom = "Riwanon Kerys", niveau = 19, faction = AzerothCommune.Faction() } },
+            metiers = { [guid] = { Forge = { rang = 1, max = 300 } },
+                [AUTRE] = { Forge = { rang = 49, max = 75 }, ["Dépeçage"] = { rang = 100, max = 150 } } },
+            cours = cours(FORGE_75_110), scan = "22/11 21:00" })
         MaitriseDB = nil
         if MaitriseFrame then MaitriseFrame:Hide() end
         SlashCmdList.MAITRISE("")
@@ -470,8 +467,6 @@ test("Maîtrise : préparer la montée d'un autre de mes personnages", function(
         assertEquals("Maîtrise", MaitriseFrame.title:GetText(), "le connecté n'a pas de tranche")
         Composants.Supprimer(p.id)
     end)
-    fiche.character = garde
-    AzerothCommuneDB.chars[AUTRE] = nil
     if MaitriseFrame then MaitriseFrame:Hide() end
     if ComposantsFrame then ComposantsFrame:Hide() end
     if not ok then error(err, 0) end
@@ -487,7 +482,13 @@ local function ensuite(done, fn)
     end)
 end
 async_test("Maîtrise : la fenêtre s'agrandit, la frise et les achats suivent", function(done)
+    AC.remplir({ metiers = { [AC.moi()] = { Forge = { rang = 1, max = 300 } } }, cours = cours(BARRE_PIERRE_2000), scan = "22/11 21:00" })
     SlashCmdList.MAITRISE("")
+    local dd = enfants(MaitriseFrame, function(c) return c.GenerateMenu and c.GetMenuDescription end)[1]
+    dd:GenerateMenu()
+    for _, e in dd:GetMenuDescription():EnumerateElementDescriptions() do
+        if MenuUtil.GetElementText(e) == "Forge (1)" then dd:Pick(e, MenuInputContext.MouseButton, "LeftButton") end
+    end
     MaitriseFrame:SetSize(660, 520)
     local etat = bouton("En faire un projet") or bouton("Mettre à jour le projet")
     assertNotNil(etat, "bouton du projet")
