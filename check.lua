@@ -1,24 +1,21 @@
 -- Vérification hors jeu (non chargée par la TOC) : luajit Maitrise/check.lua, depuis le dossier des add-ons.
--- Le socle Azeroth Commune est chargé avant, comme dans le jeu : ses SavedVariables servent de données (métiers du perso,
--- cours de l'HV, marchands, objets) et sa réserve des recettes (privée, acns.recettesReserve) est celle de chaque scénario.
--- Tout passe par la fonction publique Maitrise.Tranche.
+-- Le socle Azeroth Commune est chargé avant, comme dans le jeu, par son adapter de test (AzerothCommune/tests/adaptateur/
+-- socle.lua, AzerothCommune#128) : les données de chaque scénario (recettes, cours de l'HV, marchands, reventes, métiers,
+-- sacs, maîtres) lui sont données en forme des réponses de ses questions (AC.remplir, qui remet d'abord le socle à neuf),
+-- jamais écrites dans ses SavedVariables. Tout passe par la fonction publique Maitrise.Tranche.
 local noop = function() end
-local stubMT = { __index = function() return noop end }
-CreateFrame = function() return setmetatable({}, stubMT) end
-SlashCmdList, StaticPopupDialogs, UISpecialFrames = {}, {}, {}
-C_Timer = { After = noop, NewTicker = noop }
+C_Timer = { After = noop, NewTicker = function() return { Cancel = noop } end }
 C_Item = { GetItemInfo = noop, GetItemIconByID = noop }
-date, time = os.date, os.time
-GetTime = function() return 0 end
 GetCoinTextureString = function(c) return c .. "c" end
-UnitFactionGroup = function() return "Alliance" end
-geterrorhandler = function() return function(e) error(e, 0) end end
-local MOI = "Player-6942-0000000E"
-UnitGUID = function(u) if u == "player" then return MOI end end
-AzerothCommuneDB, AzerothCommuneItems, AzerothCommuneMarket = { recipes = {}, chars = {}, lots = {} }, { items = {} }, {}
-local acns = {}
-for f in io.open("AzerothCommune/AzerothCommune.toc"):read("*a"):gmatch("([%w_]+)%.lua") do
-  if f ~= "VendorData" and f ~= "RecettesReserve" and f ~= "CatalogueObjets" then assert(loadfile("AzerothCommune/" .. f .. ".lua"))("AzerothCommune", acns) end
+local NIVEAU -- le niveau du personnage connecté, lu dans le jeu par la question Personnage ; nil : inconnu
+UnitLevel = function() return NIVEAU end
+local AC = dofile("AzerothCommune/tests/adaptateur/socle.lua")
+local MOI = AC.moi()
+-- Les rappels « Metiers » que Maîtrise demande au socle (QuandChange), pour les appeler comme le fait son relevé.
+local rappelsMetiers, quandChange = {}, AzerothCommune.QuandChange
+AzerothCommune.QuandChange = function(q, fn)
+  if q == "Metiers" then rappelsMetiers[#rappelsMetiers + 1] = fn end
+  return quandChange(q, fn)
 end
 -- Composants (dépôt voisin, chargé avant Maîtrise comme dans le jeu) : la tranche y tient un projet.
 local cns = {}
@@ -27,37 +24,59 @@ assert(Composants and Composants.Tenir, "le global Composants posé")
 local ns = {}
 for f in io.open("Maitrise/Maitrise.toc"):read("*a"):gmatch("([%w_]+)%.lua") do assert(loadfile("Maitrise/" .. f .. ".lua"))("Maitrise", ns) end
 assert(Maitrise and Maitrise.Tranche, "le global Maitrise posé")
+AzerothCommune.QuandChange = quandChange
+assert(#rappelsMetiers > 0, "Maîtrise suit les métiers (QuandChange)")
 
 local M, B, TIGE = 2770, 2840, 2841 -- minerai, barre, tige
--- Un scénario : recettes de la réserve { clé = { objet, nom, { composant, qté, … }, apprendre, jaune, gris, source, patron,
--- recharge, condition, objet patron } } (métier « Forge »), paliers de l'HV { [id] = { { prix, qté }, … } }, marchands { [id] = prix }, revente
--- au marchand { [id] = prix }, compétence actuelle du perso connecté.
-local function scenario(t)
-  local r = {}
+-- Un scénario : recettes { clé = { objet, nom, { composant, qté, … }, apprendre, jaune, gris, source, patron, recharge,
+-- condition, objet patron } } (métier « Forge »), marchandsPatron { [clé] = marchands du patron } , temps { [clé] = secondes },
+-- outils { [clé] = { { nom, objets } } }, paliers de l'HV { [id] = { { prix, qté }, … } }, marchands { [id] = prix }, revente
+-- au marchand { [id] = prix }, compétence actuelle (rang) et plafond (max) du perso connecté, ses recettes connues, ses sacs
+-- { [id] = nombre }, son niveau, maîtres { [métier] = { maître, … } } ; personnages et metiers : ceux des autres persos.
+local dernier -- le dernier scénario : relever le redonne au socle, modifié
+local function remplir(t)
+  local recettes = {}
   for k, x in pairs(t.recettes) do
-    r[k] = { x[1], 1, 1, "Forge", x[2], x[3], x[4], x[5], x[6], x[7] or "maître", "source externe", x[8] or 0, x[9] or 0, x[10], x[11],
-      t.marchandsPatron and t.marchandsPatron[k], nil, nil, t.temps and t.temps[k], t.outils and t.outils[k] }
+    local reagents = {}
+    for i = 1, #x[3], 2 do reagents[#reagents + 1] = { id = x[3][i], qty = x[3][i + 1] } end
+    recettes[k] = { output = x[1], made_min = 1, made_max = 1, profession = "Forge", name = x[2], reagents = reagents, level = x[4],
+      yellow = x[5], grey = x[6], source = x[7] or "maître", pattern_price = x[8] ~= 0 and x[8] or nil, cooldown = x[9] or 0,
+      condition = x[10], patron = x[11], marchands = t.marchandsPatron and t.marchandsPatron[k], cast = t.temps and t.temps[k],
+      outils = t.outils and t.outils[k] }
   end
-  acns.recettesReserve, acns.recettesOutils = r, t.tableOutils
-  local items = {}
+  local cours
   for id, paliers in pairs(t.hv or {}) do
-    local tiers = {}
-    for _, p in ipairs(paliers) do tiers[#tiers + 1] = { price = p[1], qty = p[2] } end
-    items[id] = { tiers = tiers }
+    local tiers, qty = {}, 0
+    for _, p in ipairs(paliers) do tiers[#tiers + 1] = { price = p[1], qty = p[2] }; qty = qty + p[2] end
+    cours = cours or {}
+    cours[id] = { min = tiers[1].price, qty = qty, tiers = tiers }
   end
-  AzerothCommuneMarket = next(items) and { ["6942-Alliance"] = { scanned = "22/11 21:00", time = os.time(), items = items } } or {}
-  local v = {}
-  for id, prix in pairs(t.marchands or {}) do v[#v + 1] = { id = id, price = prix, stack = 1 } end
-  AzerothCommuneDB.vendors = { [1] = { items = v } }
-  AzerothCommuneItems.items = {}
-  for id, prix in pairs(t.revente or {}) do AzerothCommuneItems.items[id] = { name = "#" .. id, price = prix } end
-  AzerothCommuneDB.chars = { [MOI] = { nom = "Moi Dupont", professions = { { name = "Forge", rank = t.rang, max = t.max or 300 } },
-    recipes = t.connues and { Forge = { rank = t.rang, max = 300, known = t.connues } } or nil } }
-  AzerothCommuneDB.chars[MOI].bags = t.sacs
-  AzerothCommuneDB.chars[MOI].character = t.niveau and { level = t.niveau }
-  AzerothCommuneDB.trainers = t.maitres
+  local objets
+  for id, prix in pairs(t.revente or {}) do
+    objets = objets or {}
+    objets[id] = { nom = "#" .. id, prixRevente = prix }
+  end
+  local metiers = { [MOI] = { Forge = { rang = t.rang, max = t.max or 300, connues = t.connues } } }
+  for g, m in pairs(t.metiers or {}) do metiers[g] = m end
+  local sacs
+  for id, n in pairs(t.sacs or {}) do
+    sacs = sacs or {}
+    sacs[id] = { sacs = n }
+  end
+  NIVEAU = t.niveau
+  AC.remplir({ recettes = recettes, cours = cours, scan = cours and "22/11 21:00", marchands = t.marchands, objets = objets,
+    metiers = metiers, personnages = t.personnages, inventaires = sacs and { [MOI] = sacs }, maitres = t.maitres })
+end
+local function scenario(t)
+  dernier = t
+  remplir(t)
   if t.refus then return Maitrise.Tranche(nil, "Forge", t.curseur) end
   return assert(Maitrise.Tranche(nil, "Forge", t.curseur))
+end
+-- Un nouveau relevé du socle : le dernier scénario, avec ces champs changés.
+local function relever(changes)
+  for k, v in pairs(changes) do dernier[k] = v end
+  remplir(dernier)
 end
 local function achat(res, id)
   for _, a in ipairs(res.achats) do if a.id == id then return a end end
@@ -170,14 +189,15 @@ print("Maîtrise : tranche (moins chère, revente, fabriquer, réemploi, paliers
 
 -- Temps de fabrication (AzerothCommune#70) : par étape, fabrications × temps d'incantation ; le total est leur somme.
 -- Outils (AzerothCommune#71) : chacun à sa première étape, « a » d'après les sacs relevés par le socle ; sacs pas relevés : nil.
-local OUTILS = { [162] = { "Marteau de forgeron", { 5956, 260811 } }, [373] = { "Bâtonnet runique en cuivre", { 6218 } } }
+local MARTEAU = { nom = "Marteau de forgeron", objets = { 5956, 260811 } }
+local BATONNET = { nom = "Bâtonnet runique en cuivre", objets = { 6218 } }
 local function tigeGrille(sacs)
   return scenario({ rang = 1, curseur = 20, marchands = { [M] = 10, [TIGE] = 100 }, revente = { [TIGE] = 1 }, recettes = {
     [4] = { TIGE, "Tige", { M, 1 }, 1, 5, 10 },
-    [5] = { 5005, "Grille", { TIGE, 1 }, 10, 20, 30 } }, temps = { [4] = 3, [5] = 5.5 }, outils = { [4] = { 162 }, [5] = { 162, 373 } },
-    tableOutils = OUTILS, sacs = sacs })
+    [5] = { 5005, "Grille", { TIGE, 1 }, 10, 20, 30 } }, temps = { [4] = 3, [5] = 5.5 },
+    outils = { [4] = { MARTEAU }, [5] = { MARTEAU, BATONNET } }, sacs = sacs })
 end
-res = tigeGrille({ Backpack = { size = 16, items = { { id = 260811, count = 1 } } } })
+res = tigeGrille({ [260811] = 1 })
 local somme = 0
 for _, f in ipairs(res.fabrications) do
   assert(f.temps == f.fois * (f.nom == "Tige" and 3 or 5.5), f.nom .. " : " .. tostring(f.temps))
@@ -192,8 +212,8 @@ local manque = {}
 for _, e in ipairs(ns.etapesFrise(res)) do if e.outil then manque[#manque + 1] = e end end
 assert(#manque == 1 and manque[1].nom == "Bâtonnet runique en cuivre" and manque[1].de == res.outils[2].niveau, "une ligne Outil, pour celui qui manque")
 res = tigeGrille(nil)
-assert(res.outils[1].a == nil, "sacs pas relevés : on ne devine pas")
-acns.recettesOutils = nil
+assert(res.outils[1].a == false, "sacs vides : le marteau manque")
+assert(ns.outils(res, nil).outils[1].a == nil, "inventaire pas relevé (un autre personnage) : on ne devine pas")
 print("Maîtrise : temps de fabrication et outils OK")
 
 -- Règle des 20 % (Maitrise#9) : Gros (7 minerais, jaune dès 20, gris à 40) et Fin (1 minerai, jaune dès 10, gris à 30).
@@ -221,9 +241,8 @@ local RM = { [1] = { 5001, "Lame", { M, 2 }, 1, 10, 20 }, [3] = { 5003, "Bouclie
 res = scenario({ rang = 1, curseur = 10, marchands = { [M] = 10 }, recettes = RM })
 assert(res.fabrications[1].nom == "Lame", "sans maître relevé : la Lame : " .. noms(res))
 res = scenario({ rang = 1, curseur = 10, marchands = { [M] = 10 }, recettes = RM,
-  maitres = { [1] = { services = { { name = "Lame", skill = "Forge", skill_rank = 1, cost = 500 } } } } })
+  maitres = { Forge = { { pnj = 1, services = { { nom = "Lame", competence = 1, prix = 500 } } } } } })
 assert(res.fabrications[1].nom == "Bouclier" and res.patrons == 0, "le prix du maître compte : " .. noms(res))
-AzerothCommuneDB.trainers = nil
 print("Maîtrise : conditions d'accès et prix du maître OK")
 
 -- Pas d'aller-retour court (Maitrise#17) : « Clou » (de 5 à 7) coupe « Lame » (de 1 à 10). Économie minime (10 pc le point) :
@@ -300,7 +319,7 @@ print("Maîtrise : résumé (une fois sur dix, net par fabrication) OK")
 -- Les apprentissages (Maitrise#13) : « A » (maître, 500) de 1 à 10, « B » (patron vendu, 300) à partir de 10, « C » (connue) ;
 -- chaque recette à apprendre, à son niveau, avec sa source et son prix ; la connue n'a pas de ligne.
 local RP = { [1] = { 5001, "A", { M, 3 }, 1, 10, 20 }, [2] = { 5002, "B", { M, 1 }, 10, 20, 30, "patron vendu", 300 } }
-local MAITRE = { [1] = { services = { { name = "A", skill = "Forge", skill_rank = 1, cost = 500 } } } }
+local MAITRE = { Forge = { { pnj = 1, services = { { nom = "A", competence = 1, prix = 500 } } } } }
 res = scenario({ rang = 1, curseur = 30, marchands = { [M] = 10 }, recettes = RP, maitres = MAITRE })
 local ap = res.apprentissages
 assert(#ap == 2, #ap)
@@ -318,8 +337,7 @@ assert(res.apprentissages[1].nom == "Butin" and res.apprentissages[1].source == 
   and res.apprentissages[1].objetPatron == 7001, "patron à l'HV")
 -- Un maître relevé qui enseigne gratis : prix 0 connu, pas « prix inconnu » (relecture de la PR #19).
 res = scenario({ rang = 1, curseur = 10, marchands = { [M] = 10 }, recettes = { [1] = { 5001, "Lame", { M, 2 }, 1, 10, 20 } },
-  maitres = { [1] = { services = { { name = "Lame", skill = "Forge", skill_rank = 1, cost = 0 } } } } })
-AzerothCommuneDB.trainers = nil
+  maitres = { Forge = { { pnj = 1, services = { { nom = "Lame", competence = 1, prix = 0 } } } } } })
 assert(res.apprentissages[1] and res.apprentissages[1].prix == 0, "prix de maître relevé à 0 : connu")
 print("Maîtrise : apprentissages (niveau, source, prix, connues exclues) OK")
 
@@ -338,11 +356,11 @@ assert(select(2, ns.plafondDe()) == "75 max : Compagnon au niveau 10" and ns.pla
 
 -- Les rangs à apprendre (Maitrise#4) : de 60 (plafond 75) à 160, Compagnon (dès 60, le maître l'enseigne à 50) et Expert (à 125),
 -- au prix relevé chez le maître (le moins cher ; un service du métier sans objet, à la compétence du rang) ; compté dans le total.
-local MAITRES_RANG = { [1] = { services = {
-  { name = "Forge de compagnon", skill = "Forge", skill_rank = 50, cost = 500 },
-  { name = "Minage de compagnon", skill = "Minage", skill_rank = 50, cost = 1 },
-  { name = "Gilet de compagnon", skill = "Forge", skill_rank = 50, cost = 2, item = 2957 } } },
-  [2] = { services = { { name = "Forge de compagnon", skill = "Forge", skill_rank = 50, cost = 450 } } } }
+local MAITRES_RANG = {
+  Forge = { { pnj = 1, services = { { nom = "Forge de compagnon", competence = 50, prix = 500 },
+      { nom = "Gilet de compagnon", competence = 50, prix = 2, objet = 2957 } } },
+    { pnj = 2, services = { { nom = "Forge de compagnon", competence = 50, prix = 450 } } } },
+  Minage = { { pnj = 1, services = { { nom = "Minage de compagnon", competence = 50, prix = 1 } } } } }
 res = scenario({ rang = 60, max = 75, niveau = 25, curseur = 160, marchands = { [M] = 10 }, recettes = LAME, maitres = MAITRES_RANG })
 local rangs = {}
 for _, a in ipairs(res.apprentissages) do if a.rang then rangs[#rangs + 1] = a end end
@@ -358,39 +376,38 @@ Composants.Supprimer(select(2, ns.trancheDe("Forge")).id)
 assert(ns.trancheDe("Forge") == nil)
 res = scenario({ rang = 60, max = 150, niveau = 25, curseur = 140, marchands = { [M] = 10 }, recettes = LAME, maitres = MAITRES_RANG })
 assert(#res.apprentissages == 0 and res.patrons == 0, "rang déjà appris (plafond relevé à 150) : rien à apprendre")
-AzerothCommuneDB.trainers = nil
 -- Les patrons comptent dans le total (le prix des recettes à apprendre aussi) : B, patron vendu à 300, et le maître de A à 500.
 res = scenario({ rang = 1, curseur = 30, marchands = { [M] = 10 }, recettes = RP, maitres = MAITRE })
 assert(res.patrons == 800 and res.total == res.totalAchats + 800, "patrons comptés dans le total : " .. res.total)
-AzerothCommuneDB.trainers = nil
 
 -- Coché tout seul (Maitrise#4) : un apprentissage est fait quand le socle voit la recette connue, ou le plafond du rang.
 res = scenario({ rang = 1, curseur = 30, marchands = { [M] = 10 }, recettes = RP, connues = {} })
 local B = res.apprentissages[2]
 assert(B.nom == "B" and not ns.appris(B, "Forge"), "B pas encore apprise")
-AzerothCommuneDB.chars[MOI].recipes.Forge.known[2] = true -- le socle relève B connue (fenêtre de métier, connexion)
+relever({ connues = { [2] = true } }) -- le socle relève B connue (fenêtre de métier, connexion)
 assert(ns.appris(B, "Forge"), "B vue connue par le socle : cochée")
-AzerothCommuneDB.chars[MOI].professions[1].max = 75
+relever({ max = 75 })
 assert(not ns.appris({ rang = 150 }, "Forge"), "Compagnon pas encore : plafond 75")
-AzerothCommuneDB.chars[MOI].professions[1].max = 150
+relever({ max = 150 })
 assert(ns.appris({ rang = 150 }, "Forge"), "Compagnon appris : plafond relevé à 150")
 
 -- Où apprendre (Maitrise#4, AzerothCommune#80) : les marchands du patron, les maîtres du métier pour un rang ou une recette de
 -- maître, ceux de la faction du joueur ou des deux ; rien pour un patron à l'HV.
-acns.recettesPNJ = { [11] = { "Vayn", 1453, 45, 60, "Alliance" }, [12] = { "Grak", 1454, 10, 20, "Horde" }, [13] = { "Neutre", 1446, 5, 5 } }
-acns.recettesMaitres = { Forge = { 11, 12 } }
-res = scenario({ rang = 1, curseur = 30, marchands = { [M] = 10 }, recettes = RP, maitres = MAITRE, marchandsPatron = { [2] = { 12, 300, 13, 300 } } })
+local VAYN = { pnj = 11, nom = "Vayn", carte = 1453, x = 45, y = 60, faction = "Alliance", services = MAITRE.Forge[1].services }
+local GRAK = { pnj = 12, nom = "Grak", carte = 1454, x = 10, y = 20, faction = "Horde" }
+local NEUTRE = { pnj = 13, nom = "Neutre", carte = 1446, x = 5, y = 5 }
+local function chez(m, prix) local c = { prix = prix } for k, v in pairs(m) do c[k] = c[k] or v end return c end
+res = scenario({ rang = 1, curseur = 30, marchands = { [M] = 10 }, recettes = RP, maitres = { Forge = { VAYN, GRAK } },
+  marchandsPatron = { [2] = { chez(GRAK, 300), chez(NEUTRE, 300) } } })
 local ouB = ns.endroits(res.apprentissages[2], "Forge")
 assert(#ouB == 1 and ouB[1].nom == "Neutre" and ouB[1].carte == 1446, "patron vendu : son marchand de la faction ou des deux")
 local ouA = ns.endroits(res.apprentissages[1], "Forge")
 assert(#ouA == 1 and ouA[1].nom == "Vayn" and ouA[1].x == 45, "maître : ceux du métier, de la faction")
 assert(#ns.endroits({ rang = 150, source = "Maître" }, "Forge") == 1 and #ns.endroits({ patronHV = true, cle = 2 }, "Forge") == 0)
-acns.recettesPNJ, acns.recettesMaitres = nil, nil
-AzerothCommuneDB.trainers = nil
 print("Maîtrise : à apprendre (rangs, prix, endroits, coché par le socle) et curseur plafonné par le niveau OK")
 
 -- La tranche tenue (Maitrise#3) : créer, une seule par perso et métier, progression, recalculer, finir.
-local function rang(r) AzerothCommuneDB.chars[MOI].professions[1].rank = r end
+local function rang(r) relever({ rang = r }) end
 res = scenario({ rang = 1, curseur = 10, marchands = { [M] = 10 }, recettes = { [1] = { 5001, "Lame", { M, 2 }, 1, 10, 20 } } })
 local t = assert(ns.trancheCreer("Forge", res))
 local _, p = ns.trancheDe("Forge")
@@ -438,7 +455,7 @@ rang(5)
 assert(ns.trancheCreer("Forge", scenario({ rang = 5, curseur = 10, marchands = { [M] = 10 }, recettes = { [1] = { 5001, "Lame", { M, 2 }, 1, 10, 20 } } })))
 local _, p4 = ns.trancheDe("Forge")
 rang(10)
-AzerothCommune:Signaler("métiers et compétences")
+for _, fn in ipairs(rappelsMetiers) do fn("Metiers") end -- le socle a relu les métiers et le signale
 assert(MaitriseDB.tranches[UnitGUID("player")].Forge == nil and p4.tenu == nil, "tranche terminée au signal, sans rien lire d'autre")
 -- Le plafond atteint sous le curseur (75 sans Compagnon) : l'état le dit, un avertissement au chat, une seule fois.
 assert(ns.trancheCreer("Forge", scenario({ rang = 70, max = 75, curseur = 80, marchands = { [M] = 10 }, recettes = { [1] = { 5001, "Lame", { M, 2 }, 1, 10, 100 } } })))
@@ -451,7 +468,6 @@ ns.tranchesSuivre(); ns.tranchesSuivre()
 print = print0
 assert(#dits == 1 and dits[1]:find("plafonné à 75", 1, true), "averti une fois : " .. #dits)
 ns.trancheAbandonner("Forge")
-AzerothCommuneDB.chars[MOI].professions[1].max = 300
 print("Maîtrise : tranche tenue (créer, une par métier, progression, recalcul garde les choix, fin, abandon, plafond) OK")
 
 -- Un autre de mes personnages (Maitrise#5) : sa tranche part de sa compétence relevée, son curseur est plafonné par son
@@ -459,8 +475,8 @@ print("Maîtrise : tranche tenue (créer, une par métier, progression, recalcul
 local AUTRE = "Player-6942-000000AB"
 res = scenario({ rang = 5, curseur = 10, marchands = { [M] = 10 }, recettes = LAME })
 assert(ns.trancheCreer("Forge", res))
-AzerothCommuneDB.chars[AUTRE] = { nom = "Riwanon Kerys", professions = { { name = "Forge", rank = 49, max = 75 } },
-  character = { level = 19, faction = "Horde" } }
+relever({ personnages = { [AUTRE] = { nom = "Riwanon Kerys", niveau = 19, faction = "Horde" } },
+  metiers = { [AUTRE] = { Forge = { rang = 49, max = 75 } } } })
 local ra = assert(Maitrise.Tranche(AUTRE, "Forge", 200))
 assert(ra.de == 49 and ra.a == 150 and ra.raisonPlafond == "150 max : Expert au niveau 20" and ra.guid == AUTRE,
   "de sa compétence, plafonnée par son niveau : " .. ra.de .. "-" .. ra.a)
@@ -473,12 +489,10 @@ assert(pa and pm and pa ~= pm and pa.tenu == "Maîtrise : Riwanon, Forge de 49 �
 assert(MaitriseDB.tranches[AUTRE].Forge == ta and ns.trancheEtat("Forge", AUTRE).texte == "Riwanon, Forge 49 / 150")
 assert(ns.trancheCreer("Forge", ra) and select(2, ns.trancheDe("Forge", AUTRE)) == pa, "repris, pas un autre projet")
 -- Sa faction pour les endroits : les maîtres de la Horde.
-acns.recettesPNJ, acns.recettesMaitres = { [11] = { "Vayn", 1453, 45, 60, "Alliance" }, [12] = { "Grak", 1454, 10, 20, "Horde" } }, { Forge = { 11, 12 } }
+relever({ maitres = { Forge = { VAYN, GRAK } } })
 assert(ns.endroits({ rang = 150 }, "Forge", AUTRE)[1].nom == "Grak" and ns.endroits({ rang = 150 }, "Forge")[1].nom == "Vayn")
-acns.recettesPNJ, acns.recettesMaitres = nil, nil
 Composants.Supprimer(pa.id); Composants.Supprimer(pm.id)
 assert(ns.trancheDe("Forge", AUTRE) == nil and ns.trancheDe("Forge") == nil)
-AzerothCommuneDB.chars[AUTRE] = nil
 print("Maîtrise : un autre de mes personnages (sa compétence, son plafond, sa tranche, sa faction) OK")
 
 -- Sans Composants (dépendance optionnelle) : la route se calcule, pas de tranche, et celle gardée n'est pas oubliée.
