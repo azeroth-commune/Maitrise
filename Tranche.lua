@@ -90,8 +90,13 @@ local function tenir(p, metier, res, curseur)
   return t
 end
 
+-- Le projet p n'est plus en Préparer : ses matières s'achètent, ou le sont déjà. Il garde ses lignes jusqu'au bout, même si
+-- les prix changent la route : c'est elles qu'on a achetées.
+function ns.projetLance(p) return p.phase ~= nil end
+
 -- Crée la tranche du métier d'après la route res (ns.tranche) : un projet « Maîtrise : <métier> de X à Y » tenu ; celui de la
--- tranche déjà là est repris. Rend la tranche, ou nil et la raison.
+-- tranche déjà là est repris s'il est encore en Préparer ; lancé, il est lâché tel quel (il reste dans Composants) et un
+-- nouveau projet naît à côté. Rend la tranche, ou nil et la raison.
 function ns.trancheCreer(metier, res)
   if not Composants then return nil, "installe Composants pour suivre une tranche" end
   if not res then return nil, "calcule d'abord la tranche (Calculer)" end
@@ -102,6 +107,7 @@ function ns.trancheCreer(metier, res)
   if res.metier ~= metier or res.de ~= rang then return nil, "ta compétence a changé depuis le calcul : refais Calculer" end
   if #res.fabrications == 0 then return nil, "aucune recette à fabriquer sur cette tranche" end
   local _, p = ns.trancheDe(metier, res.guid)
+  if p and ns.projetLance(p) then Composants.Tenir(p, nil); p = nil end
   p = p or Composants.NouveauProjet({ name = raison(metier, res.de, res.a, res.guid) })
   return tenir(p, metier, res, res.a)
 end

@@ -388,7 +388,7 @@ end
 
 -- Deux rôles séparés (retour de Virgile sur la PR #14) : Calculer calcule et affiche, sans jamais toucher au projet ; le
 -- bouton du projet enregistre la route affichée dans le projet de Composants (« En faire un projet » sans tranche,
--- « Mettre à jour le projet » avec), grisé tant qu'aucune route n'est calculée pour ce métier. La progression de la
+-- « Mettre à jour le projet » s'il est encore en Préparer, « En faire un autre projet » s'il est lancé), grisé tant qu'aucune route n'est calculée pour ce métier. La progression de la
 -- tranche (compétence sur le curseur) est dans le titre de la fenêtre. Relu à l'ouverture, à chaque gain de compétence
 -- (signal du socle, AzerothCommune#69) et toutes les 5 s tant que la fenêtre est ouverte, par le socle seulement (jamais
 -- GetProfessions) ; au curseur atteint, la tranche se termine.
@@ -397,15 +397,21 @@ local function majBouton()
   local e = ns.trancheEtat(choix, perso)
   frame.title:SetText(e and ("Maîtrise · tranche %s"):format(e.texte) or "Maîtrise")
   if not etatB then return end
-  etatB:SetText(e and "Mettre à jour le projet" or "En faire un projet")
+  local _, p = ns.trancheDe(choix, perso)
+  etatB:SetText(p and not ns.projetLance(p) and "Mettre à jour le projet" or p and "En faire un autre projet" or "En faire un projet")
   etatB:SetEnabled(res ~= nil and res.metier == choix and res.guid == (perso or UnitGUID("player")))
   if res then cocher() end
 end
 
 local function bulleTranche(self)
   GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-  local t = choix and ns.trancheDe(choix, perso)
-  if t then
+  local t, p
+  if choix then t, p = ns.trancheDe(choix, perso) end
+  if t and ns.projetLance(p) then
+    GameTooltip:AddLine("En faire un autre projet", 1, 0.82, 0)
+    GameTooltip:AddLine(("« %s » est lancé : il reste tel quel dans Composants. La route affichée devient un nouveau projet."):format(p.name), 0.8, 0.8, 0.8, true)
+    GameTooltip:AddLine("Clic droit : ouvrir le projet lancé, ou abandonner la tranche", 0.6, 0.6, 0.6)
+  elseif t then
     GameTooltip:AddLine("Mettre à jour le projet", 1, 0.82, 0)
     GameTooltip:AddLine(("Le projet tient aujourd'hui %s de %d à %d ; il prend la route affichée."):format(choix, t.de, t.a), 0.8, 0.8, 0.8, true)
     GameTooltip:AddLine("Clic droit : ouvrir le projet, ou abandonner la tranche", 0.6, 0.6, 0.6)
@@ -416,7 +422,7 @@ local function bulleTranche(self)
   GameTooltip:Show()
 end
 
--- Clic : la route affichée devient la tranche (créée, ou le même projet mis à jour : choix de case gardés), Maîtrise se
+-- Clic : la route affichée devient la tranche (créée, ou le même projet mis à jour s'il n'est pas lancé : choix de case gardés), Maîtrise se
 -- ferme et le projet s'ouvre dans Composants, en Préparer (Composants s'en charge ; Maîtrise ne sert qu'à choisir,
 -- Maitrise#30). Clic droit, avec une tranche : ouvrir le projet, ou abandonner la tranche.
 local function clicTranche(_, bouton)

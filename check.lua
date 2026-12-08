@@ -409,6 +409,16 @@ assert(ns.trancheCreer("Forge", res))
 local _, p2 = ns.trancheDe("Forge")
 assert(p2 == p and #Composants.Projets() == 1, "au plus une tranche par perso et métier : le projet est repris")
 assert(select(2, ns.trancheDe("Forge")) == p and ns.trancheDe("Couture") == nil)
+-- Un projet lancé garde ses lignes (on a acheté pour elles) : une nouvelle route fait un autre projet.
+p.phase = "reunir"
+assert(ns.trancheCreer("Forge", scenario({ rang = 1, curseur = 5, marchands = { [M] = 10 }, recettes = { [1] = { 5001, "Lame", { M, 2 }, 1, 10, 20 } } })))
+local _, autre = ns.trancheDe("Forge")
+assert(autre ~= p and autre.tenu == "Maîtrise : Forge de 1 à 5", "un autre projet")
+assert(p.lines[1].fois == 9 and p.phase == "reunir" and p.name == "Maîtrise : Forge de 1 à 10" and not p.tenu, "le projet lancé intact")
+Composants.Supprimer(autre.id); Composants.Supprimer(p.id)
+res = scenario({ rang = 1, curseur = 10, marchands = { [M] = 10 }, recettes = { [1] = { 5001, "Lame", { M, 2 }, 1, 10, 20 } } })
+t = assert(ns.trancheCreer("Forge", res))
+_, p = ns.trancheDe("Forge")
 -- La progression : « <métier> <compétence> / <curseur> », rien d'autre (ni avance, ni retard, ni décompte).
 rang(5)
 assert(ns.trancheEtat("Forge").texte == "Forge 5 / 10", ns.trancheEtat("Forge").texte)
