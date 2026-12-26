@@ -220,8 +220,11 @@ local function cadreEtape(i)
   r.icone:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   r.icone:SetScript("OnClick", clic)
   -- Un apprentissage fait (vu par le socle) : coché sur sa propre icône.
-  r.coche = lib.Signe(r.icone, "coche", 22, "olive", "OVERLAY")
-  r.coche:SetPoint("BOTTOMRIGHT", 5, -5)
+  r.coche = CreateFrame("Frame", nil, r.icone) -- sur un rond de papier : l'olive ne se lirait pas sur l'icône grisée
+  r.coche:SetSize(18, 18)
+  r.coche:SetPoint("BOTTOMRIGHT", 6, -6)
+  lib.Signe(r.coche, "rond", 18, "papier", "BACKGROUND"):SetPoint("CENTER")
+  lib.Signe(r.coche, "coche", 15, "olive"):SetPoint("CENTER")
   r.nom = lib.Texte(r, "CarnetTexte")
   r.nom:SetPoint("TOPLEFT", AXE_X + 14 + ICONE + 10, -7)
   r.nom:SetPoint("RIGHT", -6, 0)
