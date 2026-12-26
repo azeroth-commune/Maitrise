@@ -7,7 +7,7 @@ local lib = AzerothCommune
 -- La montée des métiers de récolte et de la Pêche ne s'achète pas (hors du PRD).
 local RECOLTE = { ["Minage"] = true, ["Herboristerie"] = true, ["Dépeçage"] = true, ["Pêche"] = true }
 local frame, metierB, curseurE, plafondT, calculB, etatB, resume, tabAchats, vues, frise
-local HAUT = 204 -- sous l'en-tête (réglages, résumé de la tranche) : le haut de la frise et du tableau des achats
+local HAUT = 210 -- sous l'en-tête (réglages, résumé de la tranche) : le haut de la frise et du tableau des achats
 local choix -- le métier choisi
 local perso -- le personnage choisi (GUID, nil = le connecté) : un autre de mes personnages se prépare d'ici (Maitrise#5)
 local res -- la dernière tranche calculée
@@ -48,7 +48,7 @@ local COL_ACHATS = {
 -- ponytail: verticale seulement ; une frise horizontale en option si l'envie vient.
 local ETAPE_H, AXE_X, ICONE = 46, 44, 34
 local TRAIT_L = 8 -- largeur du trait coloré de l'axe (retour de Virgile : plus large, plus lisible)
-local COULEURS = { orange = { 1, 0.5, 0.15 }, jaune = { 1, 0.82, 0 }, vert = { 0.25, 0.8, 0.25 } }
+local COULEURS = { orange = { 0.80, 0.42, 0.12 }, jaune = { 0.87, 0.70, 0.22 }, vert = { lib.Couleur("vert") } } -- celles du jeu, à l'encre
 -- Une durée en clair : « 45 s », « 12 min », « 1 h 05 » (AzerothCommune#70).
 local function duree(s)
   s = math.floor(s + 0.5)
@@ -178,7 +178,7 @@ end
 
 local function construireFrise(parent)
   frise = { etapes = {} }
-  frise.scroll = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+  frise.scroll = lib.Defilement(parent)
   frise.scroll:SetPoint("TOPLEFT", 14, -HAUT)
   frise.scroll:SetPoint("BOTTOMRIGHT", -32, 14)
   frise.contenu = CreateFrame("Frame", nil, frise.scroll)
@@ -190,7 +190,7 @@ local function construireFrise(parent)
   frise.scroll:SetScript("OnSizeChanged", ajuster)
   frise.scroll:SetScript("OnShow", ajuster)
   frise.axe = frise.contenu:CreateTexture(nil, "BACKGROUND")
-  frise.axe:SetColorTexture(0.6, 0.6, 0.6, 0.5) -- gris neutre : les couleurs sont celles des recettes
+  frise.axe:SetColorTexture(lib.Couleur("trait")) -- neutre : les couleurs sont celles des recettes
   frise.axe:SetPoint("TOPLEFT", AXE_X - 1, -ETAPE_H / 2)
   frise.axe:SetWidth(2)
 end
@@ -202,7 +202,7 @@ local function cadreEtape(i)
   r:SetHeight(ETAPE_H)
   r:SetPoint("TOPLEFT", 0, -(i - 1) * ETAPE_H)
   r:SetPoint("TOPRIGHT", 0, -(i - 1) * ETAPE_H)
-  r.niveau = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  r.niveau = lib.Texte(r, "CarnetSousTitre")
   r.niveau:SetPoint("RIGHT", r, "LEFT", AXE_X - 10, 0)
   -- Un tiret qui part du trait vers l'étape (pas un point coloré sur l'axe : il brouillait les couleurs des recettes).
   r.point = r:CreateTexture(nil, "ARTWORK")
@@ -212,7 +212,7 @@ local function cadreEtape(i)
   r.icone = CreateFrame("Button", nil, r)
   r.icone:SetSize(ICONE, ICONE)
   r.icone:SetPoint("LEFT", AXE_X + 14, 0)
-  r.icone.tex = r.icone:CreateTexture(nil, "ARTWORK")
+  r.icone.tex = lib.Icone(r.icone, ICONE)
   r.icone.tex:SetAllPoints()
   r.icone:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
   r.icone:SetScript("OnEnter", bulle)
@@ -220,16 +220,17 @@ local function cadreEtape(i)
   r.icone:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   r.icone:SetScript("OnClick", clic)
   -- Un apprentissage fait (vu par le socle) : coché sur sa propre icône.
-  r.coche = r.icone:CreateTexture(nil, "OVERLAY")
-  r.coche:SetSize(20, 20)
-  r.coche:SetPoint("BOTTOMRIGHT", 4, -4)
-  r.coche:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
-  r.nom = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  r.coche = CreateFrame("Frame", nil, r.icone) -- sur un rond de papier : l'olive ne se lirait pas sur l'icône grisée
+  r.coche:SetSize(18, 18)
+  r.coche:SetPoint("BOTTOMRIGHT", 6, -6)
+  lib.Signe(r.coche, "rond", 18, "papier", "BACKGROUND"):SetPoint("CENTER")
+  lib.Signe(r.coche, "coche", 15, "olive"):SetPoint("CENTER")
+  r.nom = lib.Texte(r, "CarnetTexte")
   r.nom:SetPoint("TOPLEFT", AXE_X + 14 + ICONE + 10, -7)
   r.nom:SetPoint("RIGHT", -6, 0)
   r.nom:SetJustifyH("LEFT")
   r.nom:SetWordWrap(false)
-  r.detail = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  r.detail = lib.Texte(r, "CarnetMentionPetite")
   r.detail:SetPoint("TOPLEFT", r.nom, "BOTTOMLEFT", 0, -4)
   r.detail:SetPoint("RIGHT", -6, 0)
   r.detail:SetJustifyH("LEFT")
@@ -290,24 +291,24 @@ local function dessinerFrise()
     r.icone.tex:SetDesaturated(false)
     traitsEtape(r, e)
     if e.outil then
-      r.point:SetColorTexture(0.85, 0.85, 0.85, 0.7)
+      r.point:SetColorTexture(lib.Couleur("taupe", 0.5))
       r.icone.tex:SetTexture(e.objets[1] and C_Item.GetItemIconByID(e.objets[1]) or "Interface\\Icons\\INV_Misc_QuestionMark")
       r.nom:SetText("|cffff9933Outil : " .. e.nom .. "|r")
       r.detail:SetText(e.inconnu and "sacs pas encore relevés : à avoir pour l'étape suivante" or "à avoir dans tes sacs pour l'étape suivante")
     elseif e.apprendre then
-      r.point:SetColorTexture(0.85, 0.85, 0.85, 0.7) -- un tiret neutre, comme une étape : l'axe garde les couleurs des recettes
+      r.point:SetColorTexture(lib.Couleur("taupe", 0.5)) -- un tiret neutre, comme une étape : l'axe garde les couleurs des recettes
       r.icone.tex:SetTexture("Interface\\Icons\\INV_Misc_Book_11")
       dessinerApprendre(r, e)
     elseif e.trou then
-      r.point:SetColorTexture(0.9, 0.3, 0.3, 1)
+      r.point:SetColorTexture(lib.Couleur("rouge"))
       r.nom:SetText("|cffff9933Aucune recette de source connue|r")
       r.detail:SetText(("de %d à %d"):format(e.de, e.a))
     elseif e.fin then
-      r.point:SetColorTexture(0.35, 0.8, 0.45, 1)
+      r.point:SetColorTexture(lib.Couleur("olive"))
       r.nom:SetText("Objectif : " .. e.de)
       r.detail:SetText("")
     else
-      r.point:SetColorTexture(0.85, 0.85, 0.85, 0.7)
+      r.point:SetColorTexture(lib.Couleur("taupe", 0.5))
       r.icone.tex:SetTexture(e.objet and C_Item.GetItemIconByID(e.objet) or iconeSort(e.cle) or "Interface\\Icons\\INV_Misc_QuestionMark")
       r.nom:SetText(e.nom or "?")
       r.detail:SetText(detailEtape(e))
@@ -341,7 +342,7 @@ end
 -- La frise et le tableau des achats démarrent juste sous la dernière ligne de l'en-tête : sans avertissement, pas de vide
 -- réservé (retour de Virgile, captures du 23/11). haut = hauteur des avertissements écrits (0 sans).
 local function placerContenu(haut)
-  local y = 150 + haut + 8
+  local y = 156 + haut + 8
   frise.scroll:ClearAllPoints()
   frise.scroll:SetPoint("TOPLEFT", 14, -y)
   frise.scroll:SetPoint("BOTTOMRIGHT", -32, 14)
@@ -429,7 +430,7 @@ local function clicTranche(_, bouton)
   if not choix then return end
   local t = ns.trancheDe(choix, perso)
   if t and bouton == "RightButton" then
-    MenuUtil.CreateContextMenu(etatB, function(_, root)
+    lib.MenuContextuel(etatB, function(_, root)
       root:CreateButton("Ouvrir le projet", function() frame:Hide(); Composants.Ouvrir(t.projet) end)
       root:CreateButton("Abandonner la tranche", function() ns.trancheAbandonner(choix, perso); majBouton() end)
     end)
@@ -467,9 +468,9 @@ end
 
 local function construire()
   frame = lib.Fenetre("MaitriseFrame", "Maîtrise", 660, 380) -- 380 : la frise défile
-  metierB = CreateFrame("DropdownButton", nil, frame, "WowStyle1DropdownTemplate")
+  metierB = lib.Choix(frame)
   metierB:SetWidth(220) -- « Riwanon · Travail du cuir (49) »
-  metierB:SetPoint("TOPLEFT", 14, -40)
+  metierB:SetPoint("TOPLEFT", 14, -42)
   metierB:SetupMenu(function(_, root)
     local liste = metiers()
     if #liste == 0 then root:CreateTitle("Aucun métier relevé (ouvre une fenêtre de métier)") end
@@ -484,10 +485,10 @@ local function construire()
       for _, m in ipairs(metiers(p.guid)) do radio(("%s · %s (%d)"):format(p.prenom, m.nom, m.rang), m.nom, p.guid) end
     end
   end)
-  local jusque = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  local jusque = lib.Texte(frame, "CarnetTexte")
   jusque:SetPoint("LEFT", metierB, "RIGHT", 14, 0)
   jusque:SetText("jusqu'à")
-  curseurE = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+  curseurE = lib.Champ(frame)
   curseurE:SetSize(40, 20)
   curseurE:SetPoint("LEFT", jusque, "RIGHT", 10, 0)
   curseurE:SetAutoFocus(false)
@@ -495,16 +496,16 @@ local function construire()
   curseurE:SetMaxLetters(3)
   curseurE:SetScript("OnEnterPressed", function(self) self:ClearFocus(); calculer() end)
   -- Le plafond du curseur au niveau du personnage (Maitrise#4), écrit sous lui : « 225 max : Artisan au niveau 35 ».
-  plafondT = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  plafondT = lib.Texte(frame, "CarnetEtiquette")
   plafondT:SetPoint("TOPLEFT", curseurE, "BOTTOMLEFT", -4, -3)
-  calculB = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+  calculB = lib.Bouton(frame)
   calculB:SetSize(90, 22)
   calculB:SetPoint("LEFT", curseurE, "RIGHT", 12, 0)
   calculB:SetText("Calculer")
   calculB:SetScript("OnClick", calculer)
   -- Le bouton du projet n'existe qu'avec Composants (dépendance optionnelle) : sans lui, Maîtrise montre la route seule.
   if Composants then
-    etatB = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    etatB = lib.Bouton(frame)
     etatB:SetSize(170, 22) -- « Mettre à jour le projet » ; la rangée tient dans les 660 px de départ
     etatB:SetPoint("LEFT", calculB, "RIGHT", 8, 0)
     etatB:SetText("En faire un projet")
@@ -517,7 +518,7 @@ local function construire()
   lib.QuandChange("Metiers", majBouton)
   resume = {}
   local function texte(nom, x, y, droite)
-    local t = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local t = lib.Texte(frame, "CarnetPetit")
     t:SetPoint("TOPLEFT", x, y)
     if droite then t:SetPoint("RIGHT", -16, 0) end
     t:SetJustifyH("LEFT")
@@ -528,7 +529,7 @@ local function construire()
   texte("gauche", 16, -102)
   resume.gauche:SetWidth(280) -- une largeur pour chaque colonne : sans elle, la ligne la plus longue est coupée
   texte("droite", 300, -102, true)
-  texte("avert", 16, -150, true)
+  texte("avert", 16, -156, true)
 
   vues = {}
   for i = 1, 2 do
@@ -537,16 +538,7 @@ local function construire()
   end
   construireFrise(vues[1])
   tabAchats = lib.Tableau(vues[2], COL_ACHATS, { name = "achats", sort = "cout", top = HAUT + 4, bottom = 14 })
-  frame.Tabs = {}
-  for i, nom in ipairs({ "Route", "Achats" }) do
-    local t = CreateFrame("Button", nil, frame, "PanelTabButtonTemplate")
-    t:SetID(i)
-    t:SetText(nom)
-    t:SetScript("OnClick", function() onglet(i) end)
-    frame.Tabs[i] = t
-  end
-  frame.Tabs[1]:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 10, 2)
-  PanelTemplates_SetNumTabs(frame, 2)
+  lib.Onglets(frame, { "Route", "Achats" }, onglet)
 end
 
 -- Ouvre la fenêtre ; sans métier choisi, le premier du personnage connecté.
